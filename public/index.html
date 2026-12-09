@@ -45,6 +45,9 @@
                 <div class="nav-item" id="navBotData" onclick="switchTab('botData')" style="display: none;">
                     <i class='bx bx-wrench'></i> Reparaciones y Bot
                 </div>
+                <div class="nav-item" id="navFollowUps" onclick="switchTab('followups')" style="display: none;">
+                    <i class='bx bx-check-shield'></i> Seguimientos
+                </div>
                 <div class="nav-item" id="navStaff" onclick="switchTab('staff')" style="display: none;">
                     <i class='bx bx-group'></i> Personal
                 </div>
@@ -542,6 +545,113 @@
                     </div>
                 </div>
             </main>
+
+            <!-- Seguimiento post venta / post reparación -->
+            <main class="products-area" id="followUpsArea" style="display: none; flex-direction: column; width: 100%; padding: 20px; overflow-y: auto;">
+                <header class="agenda-header" style="margin-bottom: 20px;">
+                    <h2 style="margin-top: 0;">Seguimiento Post Venta y Post Reparación</h2>
+                    <p style="margin-bottom: 0;">Cargá cada venta o reparación entregada y el bot le escribe al cliente automáticamente: reparaciones a los 3 y 30 días, ventas a los 7 días (lunes a sábado de 10 a 19 hs). Las respuestas aparecen en el chat y acá.</p>
+                </header>
+
+                <div id="followUpConfigWarning" class="glass-panel" style="display: none; margin-bottom: 20px; border: 1px solid rgba(234, 179, 8, 0.4); background: rgba(234, 179, 8, 0.08); padding: 15px; border-radius: 12px; font-size: 0.9rem;"></div>
+
+                <div class="glass-panel advanced" style="flex: none; margin-bottom: 20px;">
+                    <div class="advanced-header" style="margin-bottom: 10px;">
+                        <i class='bx bx-plus-circle' style="color:var(--accent); font-size:1.5rem;"></i>
+                        <h3>Registrar Entrega</h3>
+                    </div>
+                    <form id="createFollowUpForm" onsubmit="createFollowUp(event)" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; align-items: end;">
+                        <div>
+                            <label style="font-size: 0.8rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Tipo *</label>
+                            <select id="fuType" class="modern-select" style="width: 100%;">
+                                <option value="REPARACION">Reparación</option>
+                                <option value="VENTA">Venta</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Teléfono (WhatsApp) *</label>
+                            <input type="text" id="fuPhone" placeholder="Ej: 11 2345-6789" required class="modern-select" style="width: 100%;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Nombre</label>
+                            <input type="text" id="fuName" placeholder="Ej: Juan" class="modern-select" style="width: 100%;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Equipo / Producto *</label>
+                            <input type="text" id="fuItem" placeholder="Ej: iPhone 13 (cambio de pantalla)" required class="modern-select" style="width: 100%;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Fecha de entrega *</label>
+                            <input type="date" id="fuDate" required class="modern-select" style="width: 100%;">
+                        </div>
+                        <div>
+                            <label style="font-size: 0.8rem; color: var(--text-secondary); display: block; margin-bottom: 4px;">Notas internas</label>
+                            <input type="text" id="fuNotes" placeholder="Ej: garantía 3 meses" class="modern-select" style="width: 100%;">
+                        </div>
+                        <div>
+                            <button type="submit" class="broadcast-btn" style="margin: 0; width: 100%;">
+                                <i class='bx bx-save'></i> Guardar
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="glass-panel advanced" style="flex: none; margin-bottom: 20px;">
+                    <div class="advanced-header" style="margin-bottom: 10px;">
+                        <i class='bx bx-spreadsheet' style="color:var(--accent); font-size:1.5rem;"></i>
+                        <h3>Importar desde Excel (.xlsx)</h3>
+                    </div>
+                    <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 15px;">
+                        Columnas: <strong>Tipo</strong> (Venta o Reparación), <strong>Telefono</strong>, <strong>Nombre</strong>, <strong>Equipo</strong>, <strong>Fecha</strong> (DD/MM/AAAA) y <strong>Notas</strong> (opcional). Las filas repetidas se ignoran.
+                    </p>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                        <input type="file" id="fuImportFile" accept=".xlsx,.xls,.csv" class="modern-select" style="padding: 8px;">
+                        <button type="button" class="broadcast-btn" style="margin: 0;" onclick="importFollowUps()" id="fuImportBtn">
+                            <i class='bx bx-upload'></i> Importar
+                        </button>
+                        <button type="button" class="broadcast-btn" style="margin: 0; background: var(--bg-surface); border: 1px solid var(--border-color);" onclick="downloadFollowUpTemplate()">
+                            <i class='bx bx-download'></i> Descargar planilla modelo
+                        </button>
+                    </div>
+                    <div id="fuImportResult" style="margin-top: 12px; font-size: 0.9rem;"></div>
+                </div>
+
+                <div class="contacts-table-container glass-panel advanced">
+                    <div class="advanced-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <i class='bx bx-list-check' style="color:var(--accent); font-size:1.5rem;"></i>
+                            <h3>Seguimientos (<span id="followUpsCount">0</span>)</h3>
+                        </div>
+                        <select id="fuFilter" class="modern-select" onchange="renderFollowUps()">
+                            <option value="ALL">Todos</option>
+                            <option value="ACTIVO">Activos</option>
+                            <option value="PROBLEMA">Con problema</option>
+                            <option value="RESPONDIDO">Respondidos</option>
+                            <option value="FALLIDO">Con envíos fallidos</option>
+                            <option value="CERRADO">Cancelados</option>
+                        </select>
+                    </div>
+                    <div class="table-responsive" style="margin-top: 15px;">
+                        <table class="modern-table" style="width: 100%; min-width: 800px;">
+                            <thead>
+                                <tr>
+                                    <th>Cliente</th>
+                                    <th>Tipo</th>
+                                    <th>Equipo / Producto</th>
+                                    <th>Entrega</th>
+                                    <th>Envíos</th>
+                                    <th>Estado</th>
+                                    <th>Última respuesta</th>
+                                    <th style="text-align: right; width: 150px;">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="followUpsTableBody">
+                                <tr><td colspan="8" style="text-align: center; padding: 20px;">Cargando seguimientos...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </main>
         </div>
         
         <!-- Modal Crear Producto -->
@@ -746,6 +856,7 @@
         </div>
     </div>
 
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="script.js"></script>
 </body>
 </html>

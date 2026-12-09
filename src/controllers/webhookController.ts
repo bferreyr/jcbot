@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { WhatsappService } from "../services/whatsappService";
 import { GeminiService } from "../services/geminiService";
 import { ConversationService } from "../services/conversationService";
+import { FollowUpService } from "../services/followUpService";
 
 export const verifyWebhook = (req: Request, res: Response) => {
   const mode = req.query["hub.mode"];
@@ -115,8 +116,14 @@ export const receiveMessage = async (req: Request, res: Response): Promise<void>
 
           const history = await ConversationService.getHistory(user.id, 10);
 
+          // Si le mandamos un seguimiento post venta / post reparación hace poco, el bot lo tiene en cuenta
+          const followUp = await FollowUpService.getActiveContext(user.id);
+
           if (user.botPaused) {
             console.log(`Bot paused for ${from}. Not generating auto-reply.`);
+            if (followUp) {
+              await FollowUpService.registerResponse(followUp.followUpId, user.id, msgBody);
+            }
             return;
           }
 
@@ -128,7 +135,11 @@ export const receiveMessage = async (req: Request, res: Response): Promise<void>
               content: h.content
             }));
 
-          const reply = await GeminiService.generateResponse(user.id, mappedHistory, msgBody);
+          const reply = await GeminiService.generateResponse(user.id, mappedHistory, msgBody, followUp?.context);
+
+          if (followUp) {
+            await FollowUpService.registerResponse(followUp.followUpId, user.id, msgBody);
+          }
 
           const imageRegex = /\[IMAGE:\s*([^\]]+)\]/g;
           let match;

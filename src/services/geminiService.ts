@@ -92,7 +92,8 @@ export class GeminiService {
   static async generateResponse(
     userId: string,
     messageHistory: { role: "user" | "assistant"; content: string }[],
-    currentMessage: string
+    currentMessage: string,
+    extraContext?: string
   ): Promise<string> {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -129,7 +130,7 @@ REGLAS DE RESPUESTA:
    - Al final de tu respuesta, agrega en una última línea el estado del CRM con este formato exacto:
      [CRM: LEAD_O_CLIENTE|Intención corta|FELIZ_NEUTRAL_O_FRUSTRADO|true_o_false]
    - Si el usuario hizo una pregunta general frecuente (horarios, dirección, medios de pago, garantía), agrega también:
-     [FAQ: Categoría|Pregunta resumida]`;
+     [FAQ: Categoría|Pregunta resumida]${extraContext ? `\n\n${extraContext}` : ""}`;
 
     const appointmentTools: Tool[] = [
       {

@@ -482,4 +482,102 @@ router.delete("/business-info/:id", requireRole(["ADMIN", "DIOS"]), async (req, 
   }
 });
 
+// ==========================================
+// SEGUIMIENTO POST VENTA / POST REPARACIÓN
+// ==========================================
+import { FollowUpService } from "../services/followUpService";
+
+router.get("/followups", requireRole(["ADMIN", "DIOS", "EXPERTO"]), async (req, res) => {
+  try {
+    res.json(await FollowUpService.list());
+  } catch (error) {
+    console.error("Error fetching follow-ups:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+router.get("/followups/config", requireRole(["ADMIN", "DIOS", "EXPERTO"]), (req, res) => {
+  res.json(FollowUpService.getConfig());
+});
+
+router.post("/followups", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
+  try {
+    const { phone, name, type, item, notes, deliveredAt } = req.body || {};
+    const result = await FollowUpService.create({
+      phone, name, type, item, notes, deliveredAt,
+      createdBy: (req as any).user?.username,
+    });
+    if (!result.ok) return res.status(400).json({ error: result.error });
+    res.json(result);
+  } catch (error) {
+    console.error("Error creating follow-up:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+// Importación masiva (filas ya leídas del xlsx en el navegador)
+router.post("/followups/import", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
+  try {
+    const rows = req.body?.rows;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(400).json({ error: "No se recibieron filas para importar" });
+    }
+    if (rows.length > 1000) {
+      return res.status(400).json({ error: "Máximo 1000 filas por importación" });
+    }
+    const createdBy = (req as any).user?.username;
+    let created = 0;
+    let duplicates = 0;
+    const errors: { row: number; error: string }[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || {};
+      const result = await FollowUpService.create({
+        phone: r.phone, name: r.name, type: r.type, item: r.item, notes: r.notes, deliveredAt: r.deliveredAt,
+        createdBy,
+      });
+      if (!result.ok) errors.push({ row: r.rowNumber || i + 2, error: result.error || "Error" });
+      else if (result.duplicate) duplicates++;
+      else created++;
+    }
+    res.json({ created, duplicates, errors });
+  } catch (error) {
+    console.error("Error importing follow-ups:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+router.post("/followups/:id/status", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
+  try {
+    const status = String(req.body?.status || "");
+    if (!["CERRADO", "CANCELADO", "ACTIVO"].includes(status)) {
+      return res.status(400).json({ error: "Estado inválido" });
+    }
+    await FollowUpService.setStatus(req.params.id, status as any);
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Error updating follow-up:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+router.post("/followups/:id/retry", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
+  try {
+    await FollowUpService.retryFailed(req.params.id);
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Error retrying follow-up:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
+router.delete("/followups/:id", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
+  try {
+    await FollowUpService.remove(req.params.id);
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Error deleting follow-up:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
 export default router;

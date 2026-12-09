@@ -53,6 +53,8 @@ async function init() {
         savedTab = 'chats';
     } else if (savedTab === 'staff' && currentUserData?.role !== 'ADMIN') {
         savedTab = 'chats';
+    } else if (savedTab === 'followups' && currentUserData?.role !== 'ADMIN' && currentUserData?.role !== 'DIOS') {
+        savedTab = 'chats';
     }
 
     switchTab(savedTab);
@@ -87,6 +89,11 @@ function setupSSE() {
                 // Refresh chat if open
                 if (currentUserId && document.getElementById('navChats').classList.contains('active')) {
                     loadMessages(currentUserId, true);
+                }
+                // Refresh follow-ups if open
+                const navFu = document.getElementById('navFollowUps');
+                if (navFu && navFu.classList.contains('active')) {
+                    loadFollowUps();
                 }
             }
         } catch (e) {
@@ -136,6 +143,8 @@ function applyRoles() {
         if(navProducts) navProducts.style.display = 'flex';
         const navBotData = document.getElementById('navBotData');
         if(navBotData) navBotData.style.display = 'flex';
+        const navFollowUps = document.getElementById('navFollowUps');
+        if(navFollowUps) navFollowUps.style.display = 'flex';
     }
     
     if (role === 'JUNIOR') {
@@ -370,6 +379,7 @@ function switchTab(tab) {
     if (document.getElementById('navStaff')) document.getElementById('navStaff').classList.remove('active');
     if (document.getElementById('navProducts')) document.getElementById('navProducts').classList.remove('active');
     if (document.getElementById('navBotData')) document.getElementById('navBotData').classList.remove('active');
+    if (document.getElementById('navFollowUps')) document.getElementById('navFollowUps').classList.remove('active');
     
     chatsSidebar.style.display = 'none';
     chatArea.style.display = 'none';
@@ -378,6 +388,7 @@ function switchTab(tab) {
     document.getElementById('staffArea').style.display = 'none';
     if (document.getElementById('productsArea')) document.getElementById('productsArea').style.display = 'none';
     if (document.getElementById('botDataArea')) document.getElementById('botDataArea').style.display = 'none';
+    if (document.getElementById('followUpsArea')) document.getElementById('followUpsArea').style.display = 'none';
     
     if (tab === 'chats') {
         if (currentUserData?.role === 'JUNIOR') return; // Bloqueado
@@ -427,6 +438,14 @@ function switchTab(tab) {
         loadRepairs();
         loadPlanCanje();
         loadBusinessInfo();
+    } else if (tab === 'followups') {
+        if (currentUserData?.role !== 'ADMIN' && currentUserData?.role !== 'DIOS') return;
+        localStorage.setItem('activeTab', 'followups');
+        document.getElementById('navFollowUps').classList.add('active');
+        document.getElementById('followUpsArea').style.display = 'flex';
+        initFollowUpsForm();
+        loadFollowUpConfig();
+        loadFollowUps();
     }
 }
 
@@ -1633,5 +1652,325 @@ async function deleteBusinessInfo(id) {
         if (res.ok) loadBusinessInfo();
     } catch (e) {
         alert("Error al eliminar");
+    }
+}
+
+
+// ==========================================
+// SEGUIMIENTO POST VENTA / POST REPARACIÓN
+// ==========================================
+window.allFollowUps = [];
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function todayIsoDate() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function initFollowUpsForm() {
+    const dateInput = document.getElementById('fuDate');
+    if (dateInput && !dateInput.value) dateInput.value = todayIsoDate();
+}
+
+async function loadFollowUpConfig() {
+    try {
+        const res = await fetch('/api/followups/config');
+        if (!res.ok) return;
+        const cfg = await res.json();
+        const missing = cfg.steps.filter(s => !s.template);
+        const box = document.getElementById('followUpConfigWarning');
+        if (!box) return;
+        if (missing.length === 0) {
+            box.style.display = 'none';
+            return;
+        }
+        box.style.display = 'block';
+        box.innerHTML = `<strong><i class='bx bx-error'></i> Faltan plantillas de WhatsApp.</strong> Sin plantilla aprobada por Meta solo se le puede escribir a clientes que hablaron en las últimas 24 hs, así que esos envíos van a figurar como fallidos. Faltan en el .env: ${missing.map(m => `<code>${escapeHtml(m.envVar)}</code>`).join(', ')}.`;
+    } catch (err) {
+        console.error('Error loading follow-up config:', err);
+    }
+}
+
+async function loadFollowUps() {
+    try {
+        const res = await fetch('/api/followups');
+        if (!res.ok) return;
+        window.allFollowUps = await res.json();
+        renderFollowUps();
+    } catch (err) {
+        console.error('Error loading follow-ups:', err);
+    }
+}
+
+const FU_STATUS_STYLE = {
+    ACTIVO: { label: 'Activo', bg: 'rgba(6, 182, 212, 0.12)', color: 'var(--accent)' },
+    RESPONDIDO: { label: 'Respondió OK', bg: 'rgba(34, 197, 94, 0.12)', color: '#22c55e' },
+    PROBLEMA: { label: 'Con problema', bg: 'rgba(239, 68, 68, 0.15)', color: '#ef4444' },
+    CERRADO: { label: 'Cerrado', bg: 'rgba(148, 163, 184, 0.15)', color: '#94a3b8' },
+    CANCELADO: { label: 'Cancelado', bg: 'rgba(148, 163, 184, 0.15)', color: '#94a3b8' },
+};
+
+const FU_STEP_STYLE = {
+    PENDIENTE: { icon: 'bx-time-five', color: 'var(--text-secondary)' },
+    ENVIADO: { icon: 'bx-check-double', color: '#22c55e' },
+    FALLIDO: { icon: 'bx-error-circle', color: '#ef4444' },
+    CANCELADO: { icon: 'bx-block', color: '#94a3b8' },
+};
+
+function formatFuDate(value, withTime = false) {
+    if (!value) return '-';
+    const opts = withTime
+        ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' }
+        : { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' };
+    return new Date(value).toLocaleString('es-AR', opts);
+}
+
+function renderFollowUps() {
+    const tbody = document.getElementById('followUpsTableBody');
+    if (!tbody) return;
+    const filter = document.getElementById('fuFilter')?.value || 'ALL';
+    const canEdit = currentUserData?.role === 'ADMIN' || currentUserData?.role === 'DIOS';
+
+    let list = window.allFollowUps || [];
+    if (filter === 'FALLIDO') {
+        list = list.filter(f => f.steps.some(s => s.status === 'FALLIDO'));
+    } else if (filter === 'CERRADO') {
+        list = list.filter(f => f.status === 'CERRADO' || f.status === 'CANCELADO');
+    } else if (filter !== 'ALL') {
+        list = list.filter(f => f.status === filter);
+    }
+
+    document.getElementById('followUpsCount').textContent = list.length;
+
+    if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: var(--text-secondary); padding: 20px;">No hay seguimientos para mostrar.</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = list.map(f => {
+        const st = FU_STATUS_STYLE[f.status] || FU_STATUS_STYLE.ACTIVO;
+        const steps = f.steps.map(s => {
+            const ss = FU_STEP_STYLE[s.status] || FU_STEP_STYLE.PENDIENTE;
+            const when = s.status === 'ENVIADO' ? `enviado ${formatFuDate(s.sentAt, true)}` : `${s.status.toLowerCase()} · ${formatFuDate(s.scheduledAt, true)}`;
+            const title = `Día ${s.dayOffset}: ${when}${s.error ? ' · ' + s.error : ''}`;
+            return `<span title="${escapeHtml(title)}" style="display: inline-flex; align-items: center; gap: 3px; margin-right: 8px; color: ${ss.color}; white-space: nowrap;"><i class='bx ${ss.icon}'></i> Día ${s.dayOffset}</span>`;
+        }).join('');
+        const hasFailed = f.steps.some(s => s.status === 'FALLIDO');
+        const isOpen = f.status !== 'CERRADO' && f.status !== 'CANCELADO';
+        const clientName = f.user?.name ? escapeHtml(f.user.name) : '<span style="color: var(--text-secondary);">Sin nombre</span>';
+        const actions = [
+            `<button class="icon-btn" onclick="openFollowUpChat('${f.userId}')" title="Abrir chat" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-message-rounded-dots' style="color: var(--accent);"></i></button>`,
+        ];
+        if (canEdit && hasFailed) actions.push(`<button class="icon-btn" onclick="retryFollowUp('${f.id}')" title="Reintentar envíos fallidos" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-revision' style="color: #eab308;"></i></button>`);
+        if (canEdit && f.status === 'PROBLEMA') actions.push(`<button class="icon-btn" onclick="setFollowUpStatus('${f.id}', 'ACTIVO')" title="Problema resuelto: seguir con los envíos programados" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-check-circle' style="color: #22c55e;"></i></button>`);
+        if (canEdit && isOpen) actions.push(`<button class="icon-btn" onclick="setFollowUpStatus('${f.id}', 'CANCELADO')" title="Cancelar envíos pendientes" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-block' style="color: #94a3b8;"></i></button>`);
+        if (canEdit) actions.push(`<button class="icon-btn" onclick="deleteFollowUp('${f.id}')" title="Eliminar" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-trash' style="color: #ef4444;"></i></button>`);
+
+        return `
+            <tr>
+                <td><div style="font-weight: 600; color: var(--text-primary);">${clientName}</div><div style="font-size: 0.8rem; color: var(--text-secondary);">${escapeHtml(f.user?.phone || '')}</div></td>
+                <td>${f.type === 'REPARACION' ? 'Reparación' : 'Venta'}</td>
+                <td>${escapeHtml(f.item)}${f.notes ? `<div style="font-size: 0.8rem; color: var(--text-secondary);">${escapeHtml(f.notes)}</div>` : ''}</td>
+                <td style="white-space: nowrap;">${formatFuDate(f.deliveredAt)}</td>
+                <td style="font-size: 0.85rem;">${steps}</td>
+                <td><span class="status-badge" style="background: ${st.bg}; color: ${st.color};">${st.label}</span></td>
+                <td style="font-size: 0.85rem; color: var(--text-secondary); max-width: 260px;">${f.lastResponse ? `“${escapeHtml(f.lastResponse.length > 140 ? f.lastResponse.slice(0, 140) + '…' : f.lastResponse)}”<div style="font-size: 0.75rem;">${formatFuDate(f.respondedAt, true)}</div>` : '-'}</td>
+                <td style="text-align: right; white-space: nowrap;">${actions.join('')}</td>
+            </tr>`;
+    }).join('');
+}
+
+async function createFollowUp(e) {
+    if (e) e.preventDefault();
+    const body = {
+        type: document.getElementById('fuType').value,
+        phone: document.getElementById('fuPhone').value.trim(),
+        name: document.getElementById('fuName').value.trim(),
+        item: document.getElementById('fuItem').value.trim(),
+        deliveredAt: document.getElementById('fuDate').value,
+        notes: document.getElementById('fuNotes').value.trim(),
+    };
+    try {
+        const res = await fetch('/api/followups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            alert('Error: ' + (data.error || 'No se pudo guardar el seguimiento'));
+            return;
+        }
+        if (data.duplicate) alert('Esa entrega ya estaba cargada.');
+        document.getElementById('createFollowUpForm').reset();
+        initFollowUpsForm();
+        await loadFollowUps();
+    } catch (err) {
+        console.error(err);
+        alert('Error de conexión al guardar el seguimiento');
+    }
+}
+
+function normalizeHeader(h) {
+    return String(h || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z]/g, '');
+}
+
+const FU_HEADER_MAP = {
+    tipo: 'type',
+    telefono: 'phone', celular: 'phone', whatsapp: 'phone', tel: 'phone',
+    nombre: 'name', cliente: 'name',
+    equipo: 'item', producto: 'item', detalle: 'item', equipoproducto: 'item',
+    fecha: 'deliveredAt', fechadeentrega: 'deliveredAt', entrega: 'deliveredAt', fechaentrega: 'deliveredAt',
+    notas: 'notes', observaciones: 'notes', nota: 'notes',
+};
+
+function cellToDateString(value) {
+    if (value === null || value === undefined || value === '') return '';
+    if (typeof value === 'number' && window.XLSX) {
+        const p = XLSX.SSF.parse_date_code(value);
+        if (p) return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+    }
+    return String(value).trim();
+}
+
+async function importFollowUps() {
+    const input = document.getElementById('fuImportFile');
+    const resultBox = document.getElementById('fuImportResult');
+    const btn = document.getElementById('fuImportBtn');
+    if (!input.files || input.files.length === 0) {
+        alert('Elegí un archivo .xlsx primero.');
+        return;
+    }
+    if (!window.XLSX) {
+        alert('No se pudo cargar el lector de Excel. Revisá la conexión y recargá la página.');
+        return;
+    }
+    btn.disabled = true;
+    resultBox.textContent = 'Leyendo archivo...';
+    try {
+        const buffer = await input.files[0].arrayBuffer();
+        const wb = XLSX.read(buffer, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rawRows = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
+
+        const rows = [];
+        rawRows.forEach((raw, idx) => {
+            const row = { rowNumber: idx + 2 };
+            for (const [key, value] of Object.entries(raw)) {
+                const field = FU_HEADER_MAP[normalizeHeader(key)];
+                if (!field) continue;
+                row[field] = field === 'deliveredAt' ? cellToDateString(value) : String(value).trim();
+            }
+            const isEmpty = !row.phone && !row.item && !row.type;
+            if (!isEmpty) rows.push(row);
+        });
+
+        if (rows.length === 0) {
+            resultBox.textContent = 'No se encontraron filas con datos. Revisá que la primera fila tenga los títulos de las columnas.';
+            return;
+        }
+
+        resultBox.textContent = `Importando ${rows.length} filas...`;
+        const res = await fetch('/api/followups/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rows })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            resultBox.innerHTML = `<span style="color: #ef4444;">Error: ${escapeHtml(data.error || 'No se pudo importar')}</span>`;
+            return;
+        }
+        let html = `<span style="color: #22c55e;"><i class='bx bx-check'></i> ${data.created} cargados</span>`;
+        if (data.duplicates) html += ` · ${data.duplicates} ya existían`;
+        if (data.errors && data.errors.length) {
+            html += ` · <span style="color: #ef4444;">${data.errors.length} con error:</span><ul style="margin: 6px 0 0 18px;">` +
+                data.errors.slice(0, 30).map(er => `<li>Fila ${er.row}: ${escapeHtml(er.error)}</li>`).join('') + '</ul>';
+        }
+        resultBox.innerHTML = html;
+        input.value = '';
+        await loadFollowUps();
+    } catch (err) {
+        console.error(err);
+        resultBox.innerHTML = '<span style="color: #ef4444;">No se pudo leer el archivo. ¿Es un .xlsx válido?</span>';
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function downloadFollowUpTemplate() {
+    if (!window.XLSX) {
+        alert('No se pudo cargar el generador de Excel. Revisá la conexión y recargá la página.');
+        return;
+    }
+    const data = [
+        ['Tipo', 'Telefono', 'Nombre', 'Equipo', 'Fecha', 'Notas'],
+        ['Reparación', '11 2345-6789', 'Juan', 'iPhone 13 - cambio de pantalla', '01/12/2026', 'Garantía 3 meses'],
+        ['Venta', '351 456-7890', 'María', 'Samsung A55 128GB', '02/12/2026', ''],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [{ wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 32 }, { wch: 12 }, { wch: 24 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Entregas');
+    XLSX.writeFile(wb, 'planilla_seguimientos.xlsx');
+}
+
+async function openFollowUpChat(userId) {
+    let user = allUsers.find(u => u.id === userId);
+    if (!user) {
+        await loadUsersSilent();
+        user = allUsers.find(u => u.id === userId);
+    }
+    if (user) {
+        switchTab('chats');
+        selectUser(user);
+    }
+}
+
+async function setFollowUpStatus(id, status) {
+    const msg = status === 'CANCELADO'
+        ? '¿Cancelar este seguimiento? No se enviarán los mensajes pendientes.'
+        : '¿Marcar el problema como resuelto? El seguimiento sigue con los envíos programados.';
+    if (!confirm(msg)) return;
+    try {
+        const res = await fetch(`/api/followups/${id}/status`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status })
+        });
+        if (!res.ok) alert('No se pudo actualizar el seguimiento');
+        await loadFollowUps();
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function retryFollowUp(id) {
+    try {
+        const res = await fetch(`/api/followups/${id}/retry`, { method: 'POST' });
+        if (!res.ok) alert('No se pudo reintentar');
+        else alert('Listo. Se va a reintentar en el próximo envío automático (dentro del horario de 10 a 19 hs).');
+        await loadFollowUps();
+    } catch (err) {
+        console.error(err);
+    }
+}
+
+async function deleteFollowUp(id) {
+    if (!confirm('¿Eliminar este seguimiento? Los mensajes ya enviados quedan en el chat.')) return;
+    try {
+        const res = await fetch(`/api/followups/${id}`, { method: 'DELETE' });
+        if (!res.ok) alert('No se pudo eliminar');
+        await loadFollowUps();
+    } catch (err) {
+        console.error(err);
     }
 }

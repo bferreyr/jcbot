@@ -11,7 +11,7 @@ import { requireAuth, requireAuthHtml } from "./middleware/auth";
 dotenv.config();
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 app.use(cookieParser());
 
 // Rutas públicas
@@ -29,6 +29,7 @@ app.use("/api", requireAuth, productRoutes);
 
 import { ReminderService } from "./services/reminderService";
 import { BotDataService } from "./services/botDataService";
+import { FollowUpService } from "./services/followUpService";
 
 // Proteger index.html
 app.get("/", requireAuthHtml, (req, res) => res.sendFile(path.join(__dirname, "../public/index.html")));
@@ -40,6 +41,7 @@ app.use(express.static(path.join(__dirname, "../public")));
 // Asegurar tablas del bot en la base de datos e iniciar cron jobs
 BotDataService.ensureTables();
 ReminderService.start();
+FollowUpService.start();
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {

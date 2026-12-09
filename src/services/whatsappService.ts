@@ -33,6 +33,64 @@ export class WhatsappService {
     }
   }
 
+  /**
+   * Envía una plantilla aprobada por Meta. Es la única forma de escribirle a un cliente
+   * fuera de la ventana de 24 hs desde su último mensaje (ej. seguimientos post venta).
+   * Devuelve { ok, error } para poder registrar el resultado.
+   */
+  static async sendTemplate(
+    to: string,
+    templateName: string,
+    languageCode: string,
+    bodyParams: string[] = []
+  ): Promise<{ ok: boolean; error?: string }> {
+    const token = process.env.WHATSAPP_TOKEN;
+    const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+    if (!token || !phoneNumberId) {
+      return { ok: false, error: "Faltan credenciales de WhatsApp" };
+    }
+
+    const apiUrl = `https://graph.facebook.com/v18.0/${phoneNumberId}/messages`;
+    const template: any = {
+      name: templateName,
+      language: { code: languageCode },
+    };
+    if (bodyParams.length > 0) {
+      template.components = [
+        {
+          type: "body",
+          parameters: bodyParams.map((text) => ({ type: "text", text })),
+        },
+      ];
+    }
+
+    try {
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to,
+          type: "template",
+          template,
+        }),
+      });
+      if (!response.ok) {
+        const errText = await response.text();
+        console.error("Failed to send WA template:", errText);
+        return { ok: false, error: errText.slice(0, 500) };
+      }
+      return { ok: true };
+    } catch (error: any) {
+      console.error("Error sending WhatsApp template:", error);
+      return { ok: false, error: String(error?.message || error) };
+    }
+  }
+
   static async sendImage(to: string, imageUrl: string, caption?: string): Promise<void> {
     const token = process.env.WHATSAPP_TOKEN;
     const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
