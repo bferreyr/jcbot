@@ -329,37 +329,8 @@ export class FollowUpService {
           continue;
         }
 
-        const def = stepDef(step.stepKey);
-        if (!def) continue;
-
-        const name = (fu.user.name || "").trim() || "cliente";
-        const text = renderText(def.text, name, fu.item);
-        const templateName = process.env[def.envVar];
-
-        let result: { ok: boolean; error?: string };
-        if (templateName) {
-          result = await WhatsappService.sendTemplate(fu.user.phone, templateName, templateLanguage(), [name, fu.item]);
-        } else if (await this.insideServiceWindow(fu.userId)) {
-          // Sin plantilla solo se puede escribir si el cliente habló en las últimas 24 hs.
-          await WhatsappService.sendMessage(fu.user.phone, text);
-          result = { ok: true };
-        } else {
-          result = { ok: false, error: `Falta configurar la plantilla ${def.envVar} en el .env` };
-        }
-
-        if (result.ok) {
-          await prisma.followUpStep.update({
-            where: { id: step.id },
-            data: { status: "ENVIADO", sentAt: new Date(), error: null },
-          });
-          await ConversationService.addMessage(fu.userId, "assistant", text, false, "Seguimiento automático");
-          sent++;
-        } else {
-          await prisma.followUpStep.update({
-            where: { id: step.id },
-            data: { status: "FALLIDO", error: result.error || "Error desconocido" },
-          });
-        }
+        const result = await this.deliverStep(step, fu, "Seguimiento automático");
+        if (result.ok) sent++;
       }
       if (due.length > 0) SSEService.notifyUpdate();
     } catch (error) {
@@ -368,6 +339,72 @@ export class FollowUpService {
       this.running = false;
     }
     return sent;
+  }
+
+  /** Envía un paso (plantilla o texto libre) y registra el resultado. */
+  private static async deliverStep(
+    step: { id: string; stepKey: string },
+    fu: { userId: string; item: string; user: { name: string | null; phone: string } },
+    sentByName: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    const def = stepDef(step.stepKey);
+    if (!def) return { ok: false, error: `Paso desconocido: ${step.stepKey}` };
+
+    const name = (fu.user.name || "").trim() || "cliente";
+    const text = renderText(def.text, name, fu.item);
+    const templateName = process.env[def.envVar];
+
+    let result: { ok: boolean; error?: string };
+    if (templateName) {
+      result = await WhatsappService.sendTemplate(fu.user.phone, templateName, templateLanguage(), [name, fu.item]);
+    } else if (await this.insideServiceWindow(fu.userId)) {
+      // Sin plantilla solo se puede escribir si el cliente habló en las últimas 24 hs.
+      await WhatsappService.sendMessage(fu.user.phone, text);
+      result = { ok: true };
+    } else {
+      result = { ok: false, error: `Falta configurar la plantilla ${def.envVar} en el .env` };
+    }
+
+    if (result.ok) {
+      await prisma.followUpStep.update({
+        where: { id: step.id },
+        data: { status: "ENVIADO", sentAt: new Date(), error: null },
+      });
+      await ConversationService.addMessage(fu.userId, "assistant", text, false, sentByName);
+    } else {
+      await prisma.followUpStep.update({
+        where: { id: step.id },
+        data: { status: "FALLIDO", error: result.error || "Error desconocido" },
+      });
+    }
+    return result;
+  }
+
+  /**
+   * Envío manual desde el panel, sin esperar la fecha ni el horario.
+   * Manda el próximo paso pendiente o fallido; si ya se mandaron todos, reenvía el último.
+   */
+  static async sendNow(id: string, username?: string): Promise<{ ok: boolean; stepKey?: string; error?: string }> {
+    await this.ensureTables();
+    const fu = await prisma.followUp.findUnique({
+      where: { id },
+      include: { user: true, steps: { orderBy: { dayOffset: "asc" } } },
+    });
+    if (!fu) return { ok: false, error: "Seguimiento no encontrado" };
+
+    const step =
+      fu.steps.find((s) => s.status === "PENDIENTE" || s.status === "FALLIDO") ||
+      [...fu.steps].reverse().find((s) => s.status === "ENVIADO") ||
+      fu.steps[0];
+    if (!step) return { ok: false, error: "El seguimiento no tiene envíos programados" };
+
+    if (fu.status === "CANCELADO" || fu.status === "CERRADO") {
+      await prisma.followUp.update({ where: { id }, data: { status: "ACTIVO" } });
+    }
+
+    const result = await this.deliverStep(step, fu, `Envío manual${username ? ` (${username})` : ""}`);
+    SSEService.notifyUpdate();
+    return { ...result, stepKey: step.stepKey };
   }
 
   private static async insideServiceWindow(userId: string): Promise<boolean> {

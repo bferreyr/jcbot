@@ -560,6 +560,17 @@ router.post("/followups/:id/status", requireRole(["ADMIN", "DIOS"]), async (req,
   }
 });
 
+router.post("/followups/:id/send-now", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
+  try {
+    const result = await FollowUpService.sendNow(req.params.id, (req as any).user?.username);
+    if (!result.ok) return res.status(400).json(result);
+    res.json(result);
+  } catch (error) {
+    console.error("Error sending follow-up now:", error);
+    res.status(500).json({ error: "Internal Server Error" });
+  }
+});
+
 router.post("/followups/:id/retry", requireRole(["ADMIN", "DIOS"]), async (req, res) => {
   try {
     await FollowUpService.retryFailed(req.params.id);

@@ -1769,6 +1769,7 @@ function renderFollowUps() {
         const actions = [
             `<button class="icon-btn" onclick="openFollowUpChat('${f.userId}')" title="Abrir chat" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-message-rounded-dots' style="color: var(--accent);"></i></button>`,
         ];
+        if (canEdit) actions.push(`<button class="icon-btn" onclick="sendFollowUpNow('${f.id}')" title="Enviar ahora (prueba manual, sin esperar fecha ni horario)" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-send' style="color: #a855f7;"></i></button>`);
         if (canEdit && hasFailed) actions.push(`<button class="icon-btn" onclick="retryFollowUp('${f.id}')" title="Reintentar envíos fallidos" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-revision' style="color: #eab308;"></i></button>`);
         if (canEdit && f.status === 'PROBLEMA') actions.push(`<button class="icon-btn" onclick="setFollowUpStatus('${f.id}', 'ACTIVO')" title="Problema resuelto: seguir con los envíos programados" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-check-circle' style="color: #22c55e;"></i></button>`);
         if (canEdit && isOpen) actions.push(`<button class="icon-btn" onclick="setFollowUpStatus('${f.id}', 'CANCELADO')" title="Cancelar envíos pendientes" style="background: none; border: none; cursor: pointer; font-size: 1.2rem; padding: 5px;"><i class='bx bx-block' style="color: #94a3b8;"></i></button>`);
@@ -1972,5 +1973,22 @@ async function deleteFollowUp(id) {
         await loadFollowUps();
     } catch (err) {
         console.error(err);
+    }
+}
+
+async function sendFollowUpNow(id) {
+    if (!confirm('¿Enviar ahora el mensaje de seguimiento a este cliente? Se manda el próximo envío pendiente (o se reenvía el último), sin esperar la fecha ni el horario.')) return;
+    try {
+        const res = await fetch(`/api/followups/${id}/send-now`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            alert(`Enviado (${data.stepKey || 'seguimiento'}). Revisá el WhatsApp del cliente.`);
+        } else {
+            alert('No se pudo enviar: ' + (data.error || 'error desconocido'));
+        }
+        await loadFollowUps();
+    } catch (err) {
+        console.error(err);
+        alert('Error de conexión al enviar');
     }
 }
